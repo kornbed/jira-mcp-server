@@ -108,6 +108,45 @@ function escapeJQLText(text: string): string {
   return text.replace(/[+\-&|!(){}[\]^~*?\\\/]/g, '\\$&');
 }
 
+// Helper: Use new Jira Cloud JQL endpoint (/rest/api/3/search/jql)
+// Atlassian removed the old /rest/api/3/search (returns 410 Gone)
+// See: https://developer.atlassian.com/changelog/#CHANGE-2046
+async function jqlSearch(params: { jql: string; maxResults?: number; fields?: string[] }) {
+  const { jql, maxResults = 50, fields } = params;
+
+  const host = process.env.JIRA_HOST?.replace(/\/$/, '');
+  const email = process.env.JIRA_EMAIL;
+  const apiToken = process.env.JIRA_API_TOKEN;
+  if (!host || !email || !apiToken) {
+    throw new Error('Missing Jira configuration');
+  }
+
+  const url = `${host}/rest/api/3/search/jql`;
+  const auth = Buffer.from(`${email}:${apiToken}`).toString('base64');
+
+  const body: any = { jql, maxResults };
+  if (Array.isArray(fields) && fields.length > 0) {
+    body.fields = fields;
+  }
+
+  const res = await fetch(url, {
+    method: 'POST',
+    headers: {
+      'Authorization': `Basic ${auth}`,
+      'Accept': 'application/json',
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify(body),
+  });
+
+  if (!res.ok) {
+    const errText = await res.text().catch(() => '');
+    throw new Error(`Jira search failed: ${res.status} ${res.statusText} ${errText}`);
+  }
+
+  return res.json() as Promise<{ issues?: any[]; total?: number }>;
+}
+
 // Create server instance
 const server = new McpServer({
   name: "jira",
@@ -131,7 +170,7 @@ server.tool(
 
     try {
       const query = jql || 'assignee = currentUser() ORDER BY updated DESC';
-      const tickets = await jira.issueSearch.searchForIssuesUsingJql({ jql: query });
+      const tickets = await jqlSearch({ jql: query, maxResults: 50, fields: ['summary', 'status'] });
       
       if (!tickets.issues || tickets.issues.length === 0) {
         return {
@@ -405,8 +444,8 @@ server.tool(
       // Construct the JQL query
       const jql = `text ~ "${escapedText}" AND project IN (${projects.join(',')}) ORDER BY updated DESC`;
 
-      // Execute the search with description field included
-      const searchResults = await jira.issueSearch.searchForIssuesUsingJql({
+      // Execute the search using the new endpoint, include description field
+      const searchResults = await jqlSearch({
         jql,
         maxResults,
         fields: ['summary', 'status', 'updated', 'project', 'description'],
