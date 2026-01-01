@@ -23,7 +23,7 @@ const jira = new Version3Client({
   authentication: {
     basic: {
       email: process.env.JIRA_EMAIL!,
-      apiToken: process.env.JIRA!,
+      apiToken: process.env.JIRA_API_TOKEN!,
     },
   },
 });
@@ -95,7 +95,7 @@ function extractTextFromADF(node: any): string {
 function validateJiraConfig(): string | null {
   if (!process.env.JIRA_HOST) return "JIRA_HOST environment variable is not set";
   if (!process.env.JIRA_EMAIL) return "JIRA_EMAIL environment variable is not set";
-  if (!process.env.JIRA) return "JIRA environment variable is not set";
+  if (!process.env.JIRA_API_TOKEN) return "JIRA_API_TOKEN environment variable is not set";
   return null;
 }
 

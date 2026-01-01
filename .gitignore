@@ -47,4 +47,7 @@ pids/
 *.tgz
 
 # Yarn Integrity file
-.yarn-integrity CURSOR_SETUP.md
+.yarn-integrity
+
+# Local setup files
+CURSOR_SETUP.md
