@@ -1,10 +1,10 @@
-import * as dotenv from 'dotenv';
-import * as path from 'path';
-import { fileURLToPath } from 'url';
+import * as dotenv from "dotenv";
+import * as path from "path";
+import { fileURLToPath } from "url";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
-import { Version3Client } from 'jira.js';
-import { z } from 'zod';
+import { Version3Client } from "jira.js";
+import { z } from "zod";
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -12,7 +12,7 @@ const __dirname = path.dirname(__filename);
 // Load environment variables from both locations
 dotenv.config();
 try {
-  dotenv.config({ path: path.resolve(__dirname, '../.env') });
+  dotenv.config({ path: path.resolve(__dirname, "../.env") });
 } catch (e) {
   console.error("Error loading .env file:", e);
 }
@@ -23,7 +23,7 @@ const jira = new Version3Client({
   authentication: {
     basic: {
       email: process.env.JIRA_EMAIL!,
-      apiToken: process.env.JIRA_API_TOKEN!,
+      apiToken: process.env.JIRA!,
     },
   },
 });
@@ -62,24 +62,29 @@ const StatusUpdateSchema = z.object({
   transitionId: z.string().describe("The ID of the transition to perform"),
 });
 
+const TicketUpdateSchema = z.object({
+  summary: z.string().optional().describe("The ticket summary/title"),
+  description: z.string().optional().describe("The ticket description"),
+});
+
 // Helper function to recursively extract text from ADF nodes
 function extractTextFromADF(node: any): string {
   if (!node) {
-    return '';
+    return "";
   }
 
   // Handle text nodes directly
-  if (node.type === 'text' && node.text) {
+  if (node.type === "text" && node.text) {
     return node.text;
   }
 
-  let text = '';
+  let text = "";
   // Handle block nodes like paragraph, heading, etc.
   if (node.content && Array.isArray(node.content)) {
-    text = node.content.map(extractTextFromADF).join('');
+    text = node.content.map(extractTextFromADF).join("");
     // Add a newline after paragraphs for better formatting
-    if (node.type === 'paragraph') {
-      text += '\n';
+    if (node.type === "paragraph") {
+      text += "\n";
     }
   }
 
@@ -90,28 +95,28 @@ function extractTextFromADF(node: any): string {
 function validateJiraConfig(): string | null {
   if (!process.env.JIRA_HOST) return "JIRA_HOST environment variable is not set";
   if (!process.env.JIRA_EMAIL) return "JIRA_EMAIL environment variable is not set";
-  if (!process.env.JIRA_API_TOKEN) return "JIRA_API_TOKEN environment variable is not set";
+  if (!process.env.JIRA) return "JIRA environment variable is not set";
   return null;
 }
 
 // Helper function to validate and format project keys
 function validateAndFormatProjectKeys(projectKeys: string): string[] {
   return projectKeys
-    .split(',')
-    .map(key => key.trim().toUpperCase())
-    .filter(key => key.length > 0);
+    .split(",")
+    .map((key) => key.trim().toUpperCase())
+    .filter((key) => key.length > 0);
 }
 
 // Helper function to escape special characters in JQL text search
 function escapeJQLText(text: string): string {
   // Escape special characters: + - & | ! ( ) { } [ ] ^ ~ * ? \ /
-  return text.replace(/[+\-&|!(){}[\]^~*?\\\/]/g, '\\$&');
+  return text.replace(/[+\-&|!(){}[\]^~*?\\\/]/g, "\\$&");
 }
 
 // Create server instance
 const server = new McpServer({
   name: "jira",
-  version: "1.0.0"
+  version: "1.0.0",
 });
 
 // Register tools
@@ -120,8 +125,9 @@ server.tool(
   "List Jira tickets assigned to you",
   {
     jql: z.string().optional().describe("Optional JQL query to filter tickets"),
+    assignee: z.string().optional().describe("Optional assignee name (e.g., 'TJ Ev'). If not provided, uses currentUser()"),
   },
-  async ({ jql }: { jql?: string }) => {
+  async ({ jql, assignee }: { jql?: string; assignee?: string }) => {
     const configError = validateJiraConfig();
     if (configError) {
       return {
@@ -130,20 +136,34 @@ server.tool(
     }
 
     try {
-      const query = jql || 'assignee = currentUser() ORDER BY updated DESC';
-      const tickets = await jira.issueSearch.searchForIssuesUsingJql({ jql: query });
-      
+      let query: string;
+      if (jql) {
+        query = jql;
+      } else if (assignee) {
+        query = `assignee = "${assignee}" ORDER BY updated DESC`;
+      } else {
+        query = "assignee = currentUser() ORDER BY updated DESC";
+      }
+
+      const tickets = await jira.issueSearch.searchForIssuesUsingJqlEnhancedSearchPost({
+        jql: query,
+        maxResults: 100,
+        fields: ["summary", "status", "assignee"],
+      });
+
       if (!tickets.issues || tickets.issues.length === 0) {
         return {
           content: [{ type: "text", text: "No tickets found" }],
         };
       }
 
-      const formattedTickets = tickets.issues.map((issue) => {
-        const summary = issue.fields?.summary || 'No summary';
-        const status = issue.fields?.status?.name || 'Unknown status';
-        return `${issue.key}: ${summary} (${status})`;
-      }).join('\n');
+      const formattedTickets = tickets.issues
+        .map((issue) => {
+          const summary = issue.fields?.summary || "No summary";
+          const status = issue.fields?.status?.name || "Unknown status";
+          return `${issue.key}: ${summary} (${status})`;
+        })
+        .join("\n");
 
       return {
         content: [{ type: "text", text: formattedTickets }],
@@ -173,44 +193,44 @@ server.tool(
     try {
       const ticket = await jira.issues.getIssue({
         issueIdOrKey: ticketId,
-        fields: ['summary', 'status', 'issuetype', 'description', 'parent', 'issuelinks'],
+        fields: ["summary", "status", "issuetype", "description", "parent", "issuelinks"],
       });
 
       const formattedTicket = [
         `Key: ${ticket.key}`,
-        `Summary: ${ticket.fields?.summary || 'No summary'}`,
-        `Status: ${ticket.fields?.status?.name || 'Unknown status'}`,
-        `Type: ${ticket.fields?.issuetype?.name || 'Unknown type'}`,
-        `Description:\n${extractTextFromADF(ticket.fields?.description) || 'No description'}`,
-        `Parent: ${ticket.fields?.parent?.key || 'No parent'}`
+        `Summary: ${ticket.fields?.summary || "No summary"}`,
+        `Status: ${ticket.fields?.status?.name || "Unknown status"}`,
+        `Type: ${ticket.fields?.issuetype?.name || "Unknown type"}`,
+        `Description:\n${extractTextFromADF(ticket.fields?.description) || "No description"}`,
+        `Parent: ${ticket.fields?.parent?.key || "No parent"}`,
       ];
 
       // Linked Issues Section
       const links = ticket.fields?.issuelinks || [];
       if (Array.isArray(links) && links.length > 0) {
-        formattedTicket.push('\nLinked Issues:');
+        formattedTicket.push("\nLinked Issues:");
         for (const link of links) {
           // Outward (this issue is the source)
           if (link.outwardIssue) {
             const key = link.outwardIssue.key;
-            const summary = link.outwardIssue.fields?.summary || 'No summary';
-            const type = link.type?.outward || link.type?.name || 'Related';
+            const summary = link.outwardIssue.fields?.summary || "No summary";
+            const type = link.type?.outward || link.type?.name || "Related";
             formattedTicket.push(`- [${type}] ${key}: ${summary}`);
           }
           // Inward (this issue is the target)
           if (link.inwardIssue) {
             const key = link.inwardIssue.key;
-            const summary = link.inwardIssue.fields?.summary || 'No summary';
-            const type = link.type?.inward || link.type?.name || 'Related';
+            const summary = link.inwardIssue.fields?.summary || "No summary";
+            const type = link.type?.inward || link.type?.name || "Related";
             formattedTicket.push(`- [${type}] ${key}: ${summary}`);
           }
         }
       } else {
-        formattedTicket.push('\nLinked Issues: None');
+        formattedTicket.push("\nLinked Issues: None");
       }
 
       return {
-        content: [{ type: "text", text: formattedTicket.join('\n') }],
+        content: [{ type: "text", text: formattedTicket.join("\n") }],
       };
     } catch (error) {
       return {
@@ -236,20 +256,22 @@ server.tool(
 
     try {
       const commentsResult = await jira.issueComments.getComments({ issueIdOrKey: ticketId });
-      
+
       if (!commentsResult.comments || commentsResult.comments.length === 0) {
         return {
           content: [{ type: "text", text: "No comments found for this ticket." }],
         };
       }
 
-      const formattedComments = commentsResult.comments.map(comment => {
-        const author = comment.author?.displayName || 'Unknown Author';
-        // Comments also use ADF, so we need to parse them
-        const body = extractTextFromADF(comment.body) || 'No comment body'; 
-        const createdDate = comment.created ? new Date(comment.created).toLocaleString() : 'Unknown date';
-        return `[${createdDate}] ${author}:\n${body.trim()}\n---`; // Added trim() and separator
-      }).join('\n\n'); // Separate comments with double newline
+      const formattedComments = commentsResult.comments
+        .map((comment) => {
+          const author = comment.author?.displayName || "Unknown Author";
+          // Comments also use ADF, so we need to parse them
+          const body = extractTextFromADF(comment.body) || "No comment body";
+          const createdDate = comment.created ? new Date(comment.created).toLocaleString() : "Unknown date";
+          return `[${createdDate}] ${author}:\n${body.trim()}\n---`; // Added trim() and separator
+        })
+        .join("\n\n"); // Separate comments with double newline
 
       return {
         content: [{ type: "text", text: formattedComments }],
@@ -257,9 +279,9 @@ server.tool(
     } catch (error) {
       // Handle cases where the ticket might not exist or other API errors
       if ((error as any).response?.status === 404) {
-          return {
-              content: [{ type: "text", text: `Ticket ${ticketId} not found.` }],
-          };
+        return {
+          content: [{ type: "text", text: `Ticket ${ticketId} not found.` }],
+        };
       }
       return {
         content: [{ type: "text", text: `Failed to fetch comments: ${(error as Error).message}` }],
@@ -375,6 +397,55 @@ server.tool(
 );
 
 server.tool(
+  "update_ticket",
+  "Update fields of a Jira ticket (e.g., summary, description)",
+  {
+    ticketId: z.string().describe("The Jira ticket ID"),
+    fields: TicketUpdateSchema,
+  },
+  async ({ ticketId, fields }: any) => {
+    const configError = validateJiraConfig();
+    if (configError) {
+      return {
+        content: [{ type: "text", text: `Configuration error: ${configError}` }],
+      };
+    }
+
+    try {
+      // Build the fields object with only provided fields
+      const updateFields: any = {};
+      if (fields.summary !== undefined) {
+        updateFields.summary = fields.summary;
+      }
+      if (fields.description !== undefined) {
+        updateFields.description = fields.description;
+      }
+
+      // Check if at least one field is provided
+      if (Object.keys(updateFields).length === 0) {
+        return {
+          content: [{ type: "text", text: "No fields provided to update. Please provide at least one field (summary or description)." }],
+        };
+      }
+
+      await jira.issues.editIssue({
+        issueIdOrKey: ticketId,
+        fields: updateFields,
+      });
+
+      const updatedFields = Object.keys(updateFields).join(", ");
+      return {
+        content: [{ type: "text", text: `Updated ${updatedFields} for ticket ${ticketId}` }],
+      };
+    } catch (error) {
+      return {
+        content: [{ type: "text", text: `Failed to update ticket: ${(error as Error).message}` }],
+      };
+    }
+  }
+);
+
+server.tool(
   "search_tickets",
   "Search for tickets in specific projects using text search",
   {
@@ -403,48 +474,46 @@ server.tool(
       const escapedText = escapeJQLText(searchText);
 
       // Construct the JQL query
-      const jql = `text ~ "${escapedText}" AND project IN (${projects.join(',')}) ORDER BY updated DESC`;
+      const jql = `text ~ "${escapedText}" AND project IN (${projects.join(",")}) ORDER BY updated DESC`;
 
       // Execute the search with description field included
-      const searchResults = await jira.issueSearch.searchForIssuesUsingJql({
+      const searchResults = await jira.issueSearch.searchForIssuesUsingJqlEnhancedSearchPost({
         jql,
         maxResults,
-        fields: ['summary', 'status', 'updated', 'project', 'description'],
+        fields: ["summary", "status", "updated", "project", "description"],
       });
 
       if (!searchResults.issues || searchResults.issues.length === 0) {
         return {
-          content: [{ type: "text", text: `No tickets found matching "${searchText}" in projects: ${projects.join(', ')}` }],
+          content: [{ type: "text", text: `No tickets found matching "${searchText}" in projects: ${projects.join(", ")}` }],
         };
       }
 
       // Format the results with descriptions
-      const formattedResults = searchResults.issues.map(issue => {
-        const summary = issue.fields?.summary || 'No summary';
-        const status = issue.fields?.status?.name || 'Unknown status';
-        const project = issue.fields?.project?.key || 'Unknown project';
-        const updated = issue.fields?.updated ? 
-          new Date(issue.fields.updated).toLocaleString() :
-          'Unknown date';
-        const description = issue.fields?.description ? 
-          extractTextFromADF(issue.fields.description) : 
-          'No description';
-        
-        return `[${project}] ${issue.key}: ${summary}
+      const formattedResults = searchResults.issues
+        .map((issue) => {
+          const summary = issue.fields?.summary || "No summary";
+          const status = issue.fields?.status?.name || "Unknown status";
+          const project = issue.fields?.project?.key || "Unknown project";
+          const updated = issue.fields?.updated ? new Date(issue.fields.updated).toLocaleString() : "Unknown date";
+          const description = issue.fields?.description ? extractTextFromADF(issue.fields.description) : "No description";
+
+          return `[${project}] ${issue.key}: ${summary}
 Status: ${status} (Updated: ${updated})
 Description:
 ${description.trim()}
 ----------------------------------------\n`;
-      }).join('\n');
+        })
+        .join("\n");
 
-      const totalResults = searchResults.total || 0;
-      const headerText = `Found ${totalResults} ticket${totalResults !== 1 ? 's' : ''} matching "${searchText}"\n\n`;
+      const totalResults = searchResults.issues?.length || 0;
+      const headerText = `Found ${totalResults} ticket${totalResults !== 1 ? "s" : ""} matching "${searchText}"\n\n`;
 
       return {
         content: [{ type: "text", text: headerText + formattedResults }],
       };
     } catch (error) {
-      const errorMessage = error instanceof Error ? error.message : 'Unknown error occurred';
+      const errorMessage = error instanceof Error ? error.message : "Unknown error occurred";
       return {
         content: [{ type: "text", text: `Failed to search tickets: ${errorMessage}` }],
       };
@@ -473,22 +542,22 @@ async function main() {
 }
 
 // Handle process signals
-process.on('SIGINT', () => {
-  console.error('Received SIGINT signal, shutting down...');
+process.on("SIGINT", () => {
+  console.error("Received SIGINT signal, shutting down...");
   process.exit(0);
 });
 
-process.on('SIGTERM', () => {
-  console.error('Received SIGTERM signal, shutting down...');
+process.on("SIGTERM", () => {
+  console.error("Received SIGTERM signal, shutting down...");
   process.exit(0);
 });
 
-process.on('uncaughtException', (error) => {
-  console.error('Uncaught exception:', error);
+process.on("uncaughtException", (error) => {
+  console.error("Uncaught exception:", error);
   process.exit(1);
 });
 
 main().catch((error) => {
   console.error("Fatal error in main():", error);
   process.exit(1);
-}); 
+});
